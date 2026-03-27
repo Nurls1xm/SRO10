@@ -1,14 +1,5 @@
-# =============================================================
-# Pull vs Push Monitoring Demo
-# Pull: Prometheus scrapes Node Exporter (pull model)
-# Push: test-metrics and batch-job push to Graphite/StatsD
-# =============================================================
-
 services:
 
-  # --- PULL MODEL ---
-
-  # Prometheus: сам опрашивает (pull) метрики с targets
   prometheus:
     image: prom/prometheus:latest
     container_name: prometheus
@@ -21,7 +12,6 @@ services:
       - "--web.enable-lifecycle"
     restart: unless-stopped
 
-  # Node Exporter: пассивно ждёт, пока Prometheus придёт за метриками
   node-exporter:
     image: prom/node-exporter:latest
     container_name: node-exporter
@@ -29,19 +19,15 @@ services:
       - "9100:9100"
     restart: unless-stopped
 
-  # --- PUSH MODEL ---
-
-  # Graphite + StatsD: принимает метрики, которые сервисы сами присылают (push)
   graphite:
     image: graphiteapp/graphite-statsd:latest
     container_name: graphite
     ports:
-      - "80:80"        # Graphite Web UI
-      - "2003:2003"    # Carbon plaintext (TCP push)
-      - "8125:8125/udp" # StatsD (UDP push)
+      - "80:80"
+      - "2003:2003"
+      - "8125:8125/udp"
     restart: unless-stopped
 
-  # Тестовый контейнер: постоянно генерирует и пушит метрики в Graphite
   test-metrics:
     build: ./test-metrics
     container_name: test-metrics
@@ -49,10 +35,94 @@ services:
       - graphite
     restart: unless-stopped
 
-  # Batch job: запускается, отправляет метрики и завершается (демо push-преимущества)
   batch-job:
     build: ./batch-job
     container_name: batch-job
     depends_on:
       - graphite
     restart: "no"
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=kpunep2747
+      - GF_SECURITY_ADMIN_PASSWORD=admin2747
+    volumes:
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+      - graphite
+    restart: unless-stopped
+
+  zabbix-db:
+    image: mysql:8.0
+    container_name: zabbix-db
+    environment:
+      MYSQL_DATABASE: zabbix
+      MYSQL_USER: kpunep2747
+      MYSQL_PASSWORD: admin2747
+      MYSQL_ROOT_PASSWORD: admin2747
+    volumes:
+      - zabbix-db-data:/var/lib/mysql
+    restart: unless-stopped
+
+  zabbix-server:
+    image: zabbix/zabbix-server-mysql:latest
+    container_name: zabbix-server
+    ports:
+      - "10051:10051"
+    environment:
+      DB_SERVER_HOST: zabbix-db
+      MYSQL_DATABASE: zabbix
+      MYSQL_USER: kpunep2747
+      MYSQL_PASSWORD: admin2747
+    depends_on:
+      - zabbix-db
+    restart: unless-stopped
+
+  zabbix-web:
+    image: zabbix/zabbix-web-nginx-mysql:latest
+    container_name: zabbix-web
+    ports:
+      - "2747:8080"
+    environment:
+      DB_SERVER_HOST: zabbix-db
+      MYSQL_DATABASE: zabbix
+      MYSQL_USER: kpunep2747
+      MYSQL_PASSWORD: admin2747
+      ZBX_SERVER_HOST: zabbix-server
+      PHP_TZ: Asia/Almaty
+    depends_on:
+      - zabbix-db
+      - zabbix-server
+    restart: unless-stopped
+
+  zabbix-agent:
+    image: zabbix/zabbix-agent:latest
+    container_name: zabbix-agent
+    environment:
+      ZBX_SERVER_HOST: zabbix-server
+      ZBX_HOSTNAME: zabbix-agent
+    depends_on:
+      - zabbix-server
+    restart: unless-stopped
+
+  nagios:
+    image: jasonrivers/nagios:latest
+    container_name: nagios
+    ports:
+      - "8090:80"
+    environment:
+      - NAGIOSADMIN_USER=kpunep2747
+      - NAGIOSADMIN_PASSWORD=admin2747
+    volumes:
+      - nagios-data:/opt/nagios/var
+    restart: unless-stopped
+
+volumes:
+  grafana-data:
+  zabbix-db-data:
+  nagios-data:
